@@ -40,10 +40,36 @@ func (s *Server) HandleIndex(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 
+	viewData := prepareViewData(schedule)
+
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.tmpl.Execute(w, schedule); err != nil {
+	if err := s.tmpl.Execute(w, viewData); err != nil {
 		http.Error(w, "Error rendering template", http.StatusInternalServerError)
 		return
+	}
+}
+
+// ViewData represents data for template rendering
+type ViewData struct {
+	Today     *DaySchedule
+	Tomorrow  *DaySchedule
+	FetchedAt time.Time
+}
+
+// prepareViewData determines today and tomorrow schedules from actual dates
+func prepareViewData(schedule *Schedule) *ViewData {
+	if schedule == nil {
+		return &ViewData{}
+	}
+
+	now := time.Now()
+	todayDate := now.Format("02.01.2006")
+	tomorrowDate := now.AddDate(0, 0, 1).Format("02.01.2006")
+
+	return &ViewData{
+		Today:     schedule.Schedules[todayDate],
+		Tomorrow:  schedule.Schedules[tomorrowDate],
+		FetchedAt: schedule.FetchedAt,
 	}
 }
 

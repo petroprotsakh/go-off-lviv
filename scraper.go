@@ -31,69 +31,78 @@ type MenuItem struct {
 	RawHTML string `json:"rawHtml"`
 }
 
-// FetchSchedule fetches and parses the power outage schedule from the API
-func FetchSchedule() (*Schedule, error) {
+// FetchSchedule fetches and parses the power outage schedule from the API.
+// Returns (schedule, shouldRetry, error)
+func FetchSchedule() (*Schedule, bool, error) {
 	resp, err := http.Get(apiURL)
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch schedule: %w", err)
+		// Network errors should retry
+		return nil, true, fmt.Errorf("network error: %w", err)
 	}
-	defer func(Body io.ReadCloser) {
-		err := Body.Close()
-		if err != nil {
-			log.Printf("failed to close response body: %v", err)
-		}
-	}(resp.Body)
+	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected status code: %d", resp.StatusCode)
+		// HTTP errors should retry
+		return nil, true, fmt.Errorf("unexpected status code: %d", resp.StatusCode)
 	}
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read response body: %w", err)
+		// Read errors should retry
+		return nil, true, fmt.Errorf("failed to read response: %w", err)
 	}
 
 	var apiResp APIResponse
 	if err := json.Unmarshal(body, &apiResp); err != nil {
-		return nil, fmt.Errorf("failed to parse JSON: %w", err)
+		// Malformed JSON is a data issue, log error but don't retry
+		log.Printf("ERROR: Failed to parse API response JSON: %v", err)
+		return nil, false, fmt.Errorf("malformed JSON response")
 	}
 
 	if len(apiResp.HydraMember) == 0 {
-		return nil, fmt.Errorf("no menus found in response")
+		// No menus in response - not an error, just no data
+		log.Printf("WARNING: No menus found in API response")
+		return &Schedule{
+			Schedules: make(map[string]*DaySchedule),
+			FetchedAt: time.Now(),
+		}, false, nil
 	}
 
 	schedule := &Schedule{
+		Schedules: make(map[string]*DaySchedule),
 		FetchedAt: time.Now(),
 	}
 
-	// Find "Today" and "Tomorrow" items
 	for _, menu := range apiResp.HydraMember {
 		for _, item := range menu.MenuItems {
-			switch item.Name {
-			case "Today":
-				daySchedule, err := parseHTML(item.RawHTML)
-				if err != nil {
-					return nil, fmt.Errorf("failed to parse Today schedule: %w", err)
-				}
-				schedule.Today = daySchedule
-			case "Tomorrow":
-				daySchedule, err := parseHTML(item.RawHTML)
-				if err != nil {
-					return nil, fmt.Errorf("failed to parse Tomorrow schedule: %w", err)
-				}
-				schedule.Tomorrow = daySchedule
+			if item.RawHTML == "" {
+				continue
 			}
+
+			daySchedule, err := parseHTML(item.RawHTML)
+			if err != nil {
+				log.Printf("WARNING: Failed to parse menu item '%s': %v", item.Name, err)
+				continue
+			}
+
+			if daySchedule == nil || daySchedule.Date == "" {
+				log.Printf("WARNING: Menu item '%s' has no valid date", item.Name)
+				continue
+			}
+
+			schedule.Schedules[daySchedule.Date] = daySchedule
 		}
 	}
 
-	if schedule.Today == nil && schedule.Tomorrow == nil {
-		return nil, fmt.Errorf("no Today or Tomorrow schedules found")
+	if len(schedule.Schedules) == 0 {
+		log.Printf("WARNING: No valid schedules parsed from API response")
 	}
 
-	return schedule, nil
+	return schedule, false, nil
 }
 
-// parseHTML parses the raw HTML content and extracts schedule information
+// parseHTML parses the HTML content and extracts schedule information.
+// Returns nil if date cannot be extracted
 func parseHTML(rawHTML string) (*DaySchedule, error) {
 	doc, err := html.Parse(strings.NewReader(rawHTML))
 	if err != nil {
@@ -126,7 +135,8 @@ func parseHTML(rawHTML string) (*DaySchedule, error) {
 	extractText(doc)
 
 	if len(paragraphs) < 2 {
-		return nil, fmt.Errorf("insufficient data in HTML")
+		// Not enough data - return nil (no valid schedule)
+		return nil, nil
 	}
 
 	daySchedule := &DaySchedule{
@@ -138,14 +148,20 @@ func parseHTML(rawHTML string) (*DaySchedule, error) {
 	dateRegex := regexp.MustCompile(`(\d{2}\.\d{2}\.\d{4})`)
 	if matches := dateRegex.FindStringSubmatch(paragraphs[0]); len(matches) > 0 {
 		daySchedule.Date = matches[1]
+	} else {
+		// No date found - this is not a valid schedule block
+		return nil, nil
 	}
 
 	// Second line - last updated timestamp:
 	// "Інформація станом на 12:22 25.11.2025"
-	if matches := dateRegex.FindStringSubmatch(paragraphs[1]); len(matches) > 0 {
+	if len(paragraphs) > 1 {
 		timeRegex := regexp.MustCompile(`(\d{2}:\d{2})`)
-		if timeMatches := timeRegex.FindStringSubmatch(paragraphs[1]); len(timeMatches) > 0 {
-			daySchedule.LastUpdated = timeMatches[1] + " " + matches[1]
+		timeMatches := timeRegex.FindStringSubmatch(paragraphs[1])
+		dateMatches := dateRegex.FindStringSubmatch(paragraphs[1])
+
+		if len(timeMatches) > 0 && len(dateMatches) > 0 {
+			daySchedule.LastUpdated = timeMatches[1] + " " + dateMatches[1]
 		}
 	}
 

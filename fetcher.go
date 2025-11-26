@@ -68,7 +68,8 @@ func (sf *ScheduleFetcher) periodicFetch() {
 	}
 }
 
-// fetchWithRetry fetches data with exponential backoff retries
+// fetchWithRetry fetches data with exponential backoff retries.
+// Only retries on network/HTTP errors
 func (sf *ScheduleFetcher) fetchWithRetry() {
 	retryDelay := InitialRetryDelay
 
@@ -79,28 +80,35 @@ func (sf *ScheduleFetcher) fetchWithRetry() {
 		default:
 		}
 
-		schedule, err := FetchSchedule()
+		schedule, shouldRetry, err := FetchSchedule()
 		if err != nil {
-			log.Printf("Error fetching schedule: %v (retrying in %v)", err, retryDelay)
-
 			// Track failure
 			if sf.metrics != nil {
 				sf.metrics.RecordScheduleFetch(false)
 			}
 
-			// Sleep with cancel context
-			select {
-			case <-sf.ctx.Done():
-				return
-			case <-time.After(retryDelay):
-			}
+			if shouldRetry {
+				// Network/HTTP error - retry with backoff
+				log.Printf("Error fetching schedule: %v (retrying in %v)", err, retryDelay)
 
-			// Exponential backoff
-			retryDelay = time.Duration(float64(retryDelay) * RetryBackoffFactor)
-			if retryDelay > MaxRetryDelay {
-				retryDelay = MaxRetryDelay
+				// Sleep with cancel context
+				select {
+				case <-sf.ctx.Done():
+					return
+				case <-time.After(retryDelay):
+				}
+
+				// Exponential backoff
+				retryDelay = time.Duration(float64(retryDelay) * RetryBackoffFactor)
+				if retryDelay > MaxRetryDelay {
+					retryDelay = MaxRetryDelay
+				}
+				continue
+			} else {
+				// Parsing error or data issue - don't retry, just log and return
+				log.Printf("Data issue (not retrying): %v", err)
+				return
 			}
-			continue
 		}
 
 		// Success - update the schedule
@@ -113,7 +121,7 @@ func (sf *ScheduleFetcher) fetchWithRetry() {
 			sf.metrics.RecordScheduleFetch(true)
 		}
 
-		log.Printf("Successfully fetched schedule at %v", schedule.FetchedAt.Format(time.RFC3339))
+		log.Printf("Successfully fetched %d schedule(s) at %v", len(schedule.Schedules), schedule.FetchedAt.Format(time.RFC3339))
 		return
 	}
 }

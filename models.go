@@ -23,9 +23,8 @@ type DaySchedule struct {
 	Groups      []GroupStatus `json:"groups"`
 }
 
-// Schedule holds both today and tomorrow schedules
+// Schedule holds schedules by date
 type Schedule struct {
-	Today     *DaySchedule `json:"today,omitempty"`
-	Tomorrow  *DaySchedule `json:"tomorrow,omitempty"`
-	FetchedAt time.Time    `json:"fetched_at"`
+	Schedules map[string]*DaySchedule `json:"schedules"` // Keyed by date (DD.MM.YYYY)
+	FetchedAt time.Time               `json:"fetched_at"`
 }
