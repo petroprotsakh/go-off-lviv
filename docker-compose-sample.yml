@@ -1,0 +1,16 @@
+version: '3.8'
+
+services:
+  off-lviv:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      - OFF_PORT=8080
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:8080/health"]
+      interval: 1m
+      timeout: 10s
+      retries: 3
+      start_period: 40s
