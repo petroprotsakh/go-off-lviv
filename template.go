@@ -5,7 +5,7 @@ const htmlTemplate = `<!DOCTYPE html>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Графік відключень електроенергії - Львів</title>
+    <title>Графік відключень - Львів</title>
     <style>
         * {
             margin: 0;
@@ -22,7 +22,7 @@ const htmlTemplate = `<!DOCTYPE html>
         }
 
         .container {
-            max-width: 1200px;
+            max-width: 800px;
             margin: 0 auto;
         }
 
@@ -46,102 +46,160 @@ const htmlTemplate = `<!DOCTYPE html>
             font-size: 1.1em;
         }
 
-        .last-update {
-            margin-top: 15px;
-            padding: 10px 20px;
-            background: #f0f4ff;
-            border-radius: 8px;
-            display: inline-block;
-            color: #555;
-            font-size: 0.9em;
+        .group-selector {
+            margin-top: 20px;
         }
 
-        .schedule-section {
+        .group-selector label {
+            display: block;
+            color: #666;
+            font-size: 0.9em;
+            margin-bottom: 8px;
+            font-weight: 600;
+        }
+
+        .group-selector select {
+            width: 100%;
+            padding: 12px 20px;
+            font-size: 1.1em;
+            border: 2px solid #667eea;
+            border-radius: 10px;
+            background: white;
+            color: #333;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+
+        .group-selector select:hover {
+            border-color: #764ba2;
+        }
+
+        .group-selector select:focus {
+            outline: none;
+            border-color: #764ba2;
+            box-shadow: 0 0 0 3px rgba(118, 75, 162, 0.1);
+        }
+
+        .status-card {
             background: white;
             padding: 30px;
             border-radius: 15px;
             box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
-            margin-bottom: 30px;
+            margin-bottom: 20px;
         }
 
-        .schedule-title {
+        .status-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 20px;
+            padding-bottom: 20px;
+            border-bottom: 2px solid #f0f0f0;
+        }
+
+        .group-title {
             font-size: 2em;
             color: #667eea;
-            margin-bottom: 15px;
+            font-weight: bold;
+        }
+
+        .power-status {
             display: flex;
             align-items: center;
             gap: 10px;
+            font-size: 1.3em;
+            font-weight: 600;
         }
 
-        .schedule-date {
-            font-size: 1.2em;
-            color: #666;
-            margin-bottom: 10px;
+        .power-status.on {
+            color: #4caf50;
         }
 
-        .schedule-updated {
-            font-size: 0.9em;
-            color: #999;
-            margin-bottom: 25px;
+        .power-status.off {
+            color: #f44336;
         }
 
-        .groups-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-            gap: 20px;
+        .power-icon {
+            font-size: 1.5em;
         }
 
-        .group-card {
+        .next-outage {
+            background: #fff3cd;
+            border-left: 4px solid #ffc107;
+            padding: 15px 20px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+        }
+
+        .next-outage strong {
+            color: #856404;
+        }
+
+        .schedule-list {
+            list-style: none;
+        }
+
+        .date-item {
             border: 2px solid #e0e0e0;
             border-radius: 10px;
             padding: 20px;
+            margin-bottom: 15px;
             transition: all 0.3s ease;
         }
 
-        .group-card:hover {
-            transform: translateY(-3px);
+        .date-item:hover {
+            transform: translateY(-2px);
             box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
         }
 
-        .group-card.has-power {
-            border-color: #4caf50;
-            background: linear-gradient(135deg, #f0fff1 0%, #e8f5e9 100%);
+        .date-item.today {
+            border-color: #667eea;
+            background: linear-gradient(135deg, #f0f4ff 0%, #e8f0fe 100%);
         }
 
-        .group-card.no-power {
+        .date-item.has-outages {
             border-color: #f44336;
             background: linear-gradient(135deg, #fff5f5 0%, #ffebee 100%);
         }
 
-        .group-header {
+        .date-item.no-outages {
+            border-color: #4caf50;
+            background: linear-gradient(135deg, #f0fff1 0%, #e8f5e9 100%);
+        }
+
+        .date-header {
             display: flex;
             align-items: center;
-            gap: 10px;
-            margin-bottom: 15px;
+            justify-content: space-between;
+            margin-bottom: 12px;
         }
 
-        .group-number {
-            font-size: 1.8em;
-            font-weight: bold;
-            color: #667eea;
-        }
-
-        .status-badge {
-            padding: 5px 15px;
-            border-radius: 20px;
-            font-size: 0.85em;
+        .date-title {
+            font-size: 1.3em;
             font-weight: 600;
-            text-transform: uppercase;
+            color: #333;
         }
 
-        .status-badge.power-on {
-            background: #4caf50;
+        .today-badge {
+            background: #667eea;
             color: white;
+            padding: 4px 12px;
+            border-radius: 20px;
+            font-size: 0.8em;
+            font-weight: 600;
         }
 
-        .status-badge.power-off {
-            background: #f44336;
-            color: white;
+        .date-status {
+            font-size: 1em;
+            margin-bottom: 10px;
+        }
+
+        .date-status.power-on {
+            color: #4caf50;
+        }
+
+        .date-status.power-off {
+            color: #f44336;
         }
 
         .outages-list {
@@ -168,11 +226,13 @@ const htmlTemplate = `<!DOCTYPE html>
             font-family: monospace;
         }
 
-        .no-schedule {
-            text-align: center;
-            padding: 40px;
-            color: #999;
-            font-size: 1.2em;
+        .last-updated {
+            margin-top: 15px;
+            padding: 10px;
+            background: #f5f5f5;
+            border-radius: 6px;
+            font-size: 0.85em;
+            color: #666;
         }
 
         .api-info {
@@ -180,7 +240,7 @@ const htmlTemplate = `<!DOCTYPE html>
             padding: 20px;
             border-radius: 15px;
             box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
-            margin-top: 30px;
+            margin-top: 20px;
         }
 
         .api-info h3 {
@@ -235,17 +295,30 @@ const htmlTemplate = `<!DOCTYPE html>
             height: 20px;
         }
 
+        .empty-state {
+            text-align: center;
+            padding: 60px 20px;
+            color: #999;
+        }
+
+        .empty-state-icon {
+            font-size: 4em;
+            margin-bottom: 20px;
+        }
+
         @media (max-width: 768px) {
             h1 {
                 font-size: 1.8em;
             }
 
-            .schedule-title {
-                font-size: 1.5em;
+            .status-header {
+                flex-direction: column;
+                align-items: flex-start;
+                gap: 15px;
             }
 
-            .groups-grid {
-                grid-template-columns: 1fr;
+            .group-title {
+                font-size: 1.5em;
             }
         }
     </style>
@@ -255,92 +328,42 @@ const htmlTemplate = `<!DOCTYPE html>
         <header>
             <h1>⚡ Графік відключень електроенергії</h1>
             <div class="subtitle">Львівська область</div>
-            {{if .FetchedAt}}
-            <div class="last-update">
-                🕒 Оновлено: {{formatTime .FetchedAt}}
+            
+            <div class="group-selector">
+                <label for="groupSelect">Оберіть вашу групу:</label>
+                <select id="groupSelect">
+                    <option value="">-- Оберіть групу --</option>
+                    {{range $key, $group := .Groups}}
+                    <option value="{{$group.Name}}">Група {{$group.Name}}</option>
+                    {{end}}
+                </select>
             </div>
-            {{end}}
         </header>
 
-        {{if .Today}}
-        <div class="schedule-section">
-            <div class="schedule-title">📅 Сьогодні</div>
-            <div class="schedule-date">{{.Today.Date}}</div>
-            {{if .Today.LastUpdated}}
-            <div class="schedule-updated">Інформація станом на {{.Today.LastUpdated}}</div>
-            {{end}}
-            
-            <div class="groups-grid">
-                {{range .Today.Groups}}
-                <div class="group-card {{if .HasPower}}has-power{{else}}no-power{{end}}">
-                    <div class="group-header">
-                        <div class="group-number">{{.Group}}</div>
-                        <span class="status-badge {{if .HasPower}}power-on{{else}}power-off{{end}}">
-                            {{if .HasPower}}Світло є{{else}}Відключення{{end}}
-                        </span>
+        <div id="groupInfo" style="display: none;">
+            <div class="status-card">
+                <div class="status-header">
+                    <div class="group-title" id="selectedGroupTitle"></div>
+                    <div class="power-status" id="powerStatus">
+                        <span class="power-icon"></span>
+                        <span></span>
                     </div>
-                    {{if not .HasPower}}
-                        {{if .Outages}}
-                        <ul class="outages-list">
-                            {{range .Outages}}
-                            <li class="outage-item">
-                                <span class="time-badge">{{.From}}</span>
-                                →
-                                <span class="time-badge">{{.To}}</span>
-                            </li>
-                            {{end}}
-                        </ul>
-                        {{end}}
-                    {{end}}
                 </div>
-                {{end}}
-            </div>
-        </div>
-        {{end}}
 
-        {{if .Tomorrow}}
-        <div class="schedule-section">
-            <div class="schedule-title">📅 Завтра</div>
-            <div class="schedule-date">{{.Tomorrow.Date}}</div>
-            {{if .Tomorrow.LastUpdated}}
-            <div class="schedule-updated">Інформація станом на {{.Tomorrow.LastUpdated}}</div>
-            {{end}}
-            
-            <div class="groups-grid">
-                {{range .Tomorrow.Groups}}
-                <div class="group-card {{if .HasPower}}has-power{{else}}no-power{{end}}">
-                    <div class="group-header">
-                        <div class="group-number">{{.Group}}</div>
-                        <span class="status-badge {{if .HasPower}}power-on{{else}}power-off{{end}}">
-                            {{if .HasPower}}Світло є{{else}}Відключення{{end}}
-                        </span>
-                    </div>
-                    {{if not .HasPower}}
-                        {{if .Outages}}
-                        <ul class="outages-list">
-                            {{range .Outages}}
-                            <li class="outage-item">
-                                <span class="time-badge">{{.From}}</span>
-                                →
-                                <span class="time-badge">{{.To}}</span>
-                            </li>
-                            {{end}}
-                        </ul>
-                        {{end}}
-                    {{end}}
+                <div id="nextOutageInfo" style="display: none;" class="next-outage">
+                    <strong>⏰ Наступне відключення:</strong> <span id="nextOutageTime"></span>
                 </div>
-                {{end}}
-            </div>
-        </div>
-        {{end}}
 
-        {{if and (not .Today) (not .Tomorrow)}}
-        <div class="schedule-section">
-            <div class="no-schedule">
-                Розклад наразі недоступний. Будь ласка, спробуйте пізніше.
+                <ul class="schedule-list" id="scheduleList"></ul>
             </div>
         </div>
-        {{end}}
+
+        <div id="emptyState" class="status-card">
+            <div class="empty-state">
+                <div class="empty-state-icon">📋</div>
+                <p>Оберіть вашу групу зі списку вище, щоб переглянути графік відключень</p>
+            </div>
+        </div>
 
         <div class="api-info">
             <h3>🔌 API</h3>
@@ -351,7 +374,7 @@ const htmlTemplate = `<!DOCTYPE html>
                 GET /api/schedule
             </div>
             <p class="api-description">
-                Повертає структуровані дані про графіки відключень на сьогодні та завтра у форматі JSON.
+                Повертає структуровані дані про графіки відключень у форматі JSON.
                 CORS увімкнено для всіх доменів.
             </p>
         </div>
@@ -359,6 +382,9 @@ const htmlTemplate = `<!DOCTYPE html>
         <footer>
             <p>Дані отримано з api.loe.lviv.ua</p>
             <p>Оновлення кожні 5 хвилин</p>
+            {{if .FetchedAt}}
+            <p style="font-size: 0.85em; opacity: 0.8;">Оновлено: {{formatTime .FetchedAt}}</p>
+            {{end}}
             <p>
                 <a href="https://github.com/petroprotsakh/go-off-lviv" target="_blank" rel="noopener noreferrer">
                     <svg class="github-icon" viewBox="0 0 16 16" fill="currentColor">
@@ -371,6 +397,154 @@ const htmlTemplate = `<!DOCTYPE html>
     </div>
 
     <script>
+        // Schedule data from server (passed as JSON)
+        const scheduleData = JSON.parse('{{.GroupsJSON}}');
+        
+        // Get today's date in DD.MM.YYYY format
+        const today = new Date().toLocaleDateString('uk-UA', {
+            day: '2-digit',
+            month: '2-digit',
+            year: 'numeric'
+        }).replace(/\//g, '.');
+
+        // Elements
+        const groupSelect = document.getElementById('groupSelect');
+        const groupInfo = document.getElementById('groupInfo');
+        const emptyState = document.getElementById('emptyState');
+        const selectedGroupTitle = document.getElementById('selectedGroupTitle');
+        const powerStatus = document.getElementById('powerStatus');
+        const nextOutageInfo = document.getElementById('nextOutageInfo');
+        const nextOutageTime = document.getElementById('nextOutageTime');
+        const scheduleList = document.getElementById('scheduleList');
+
+        // Check URL parameter for preselected group
+        const urlParams = new URLSearchParams(window.location.search);
+        const preselectedGroup = urlParams.get('group');
+        if (preselectedGroup && scheduleData[preselectedGroup]) {
+            groupSelect.value = preselectedGroup;
+            showGroupSchedule(preselectedGroup);
+        }
+
+        // Handle group selection
+        groupSelect.addEventListener('change', (e) => {
+            const selectedGroup = e.target.value;
+            if (selectedGroup) {
+                // Update URL without page reload
+                const url = new URL(window.location);
+                url.searchParams.set('group', selectedGroup);
+                window.history.pushState({}, '', url);
+                
+                showGroupSchedule(selectedGroup);
+            } else {
+                emptyState.style.display = 'block';
+                groupInfo.style.display = 'none';
+            }
+        });
+
+        function showGroupSchedule(groupNumber) {
+            const group = scheduleData[groupNumber];
+            if (!group) return;
+
+            emptyState.style.display = 'none';
+            groupInfo.style.display = 'block';
+
+            // Set group title
+            selectedGroupTitle.textContent = 'Група ' + group.name;
+
+            // Set power status
+            const powerIcon = powerStatus.querySelector('.power-icon');
+            const powerText = powerStatus.querySelector('span:last-child');
+            if (group.has_power) {
+                powerStatus.className = 'power-status on';
+                powerIcon.textContent = '✅';
+                powerText.textContent = 'Світло Є';
+            } else {
+                powerStatus.className = 'power-status off';
+                powerIcon.textContent = '⭕';
+                powerText.textContent = 'Світла НЕМАЄ';
+            }
+
+            // Set next outage
+            if (group.next_outage_at) {
+                const nextDate = new Date(group.next_outage_at);
+                const formattedDate = nextDate.toLocaleString('uk-UA', {
+                    day: '2-digit',
+                    month: '2-digit',
+                    hour: '2-digit',
+                    minute: '2-digit'
+                });
+                nextOutageInfo.style.display = 'block';
+                nextOutageTime.textContent = formattedDate;
+            } else {
+                nextOutageInfo.style.display = 'none';
+            }
+
+            // Build schedule list
+            scheduleList.innerHTML = '';
+            
+            if (!group.days || Object.keys(group.days).length === 0) {
+                scheduleList.innerHTML = '<li class="date-item"><p style="text-align: center; color: #999;">Немає доступних даних про розклад</p></li>';
+                return;
+            }
+
+            // Sort dates
+            const sortedDates = Object.keys(group.days).sort((a, b) => {
+                const [dayA, monthA, yearA] = a.split('.');
+                const [dayB, monthB, yearB] = b.split('.');
+                return new Date(yearA, monthA - 1, dayA) - new Date(yearB, monthB - 1, dayB);
+            });
+
+            sortedDates.forEach(date => {
+                const dayInfo = group.days[date];
+                const li = document.createElement('li');
+                
+                const isToday = date === today;
+                const hasOutages = dayInfo.outages && dayInfo.outages.length > 0;
+                
+                li.className = 'date-item';
+                if (isToday) li.classList.add('today');
+                if (hasOutages) {
+                    li.classList.add('has-outages');
+                } else {
+                    li.classList.add('no-outages');
+                }
+
+                let html = '<div class="date-header"><div class="date-title">📅 ' + date;
+                if (isToday) html += ' <span class="today-badge">Сьогодні</span>';
+                html += '</div></div>';
+
+                if (hasOutages) {
+                    html += '<div class="date-status power-off">⚠️ Заплановані відключення:</div>';
+                    html += '<ul class="outages-list">';
+                    dayInfo.outages.forEach(outage => {
+                        html += '<li class="outage-item">';
+                        html += '<span class="time-badge">' + outage.from + '</span>';
+                        html += ' → ';
+                        html += '<span class="time-badge">' + outage.to + '</span>';
+                        html += '</li>';
+                    });
+                    html += '</ul>';
+                } else {
+                    html += '<div class="date-status power-on">✅ Світло є весь день</div>';
+                }
+
+                if (dayInfo.last_updated) {
+                    const lastUpdated = new Date(dayInfo.last_updated);
+                    const formattedUpdate = lastUpdated.toLocaleString('uk-UA', {
+                        day: '2-digit',
+                        month: '2-digit',
+                        year: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit'
+                    });
+                    html += '<div class="last-updated">Оновлено: ' + formattedUpdate + '</div>';
+                }
+
+                li.innerHTML = html;
+                scheduleList.appendChild(li);
+            });
+        }
+
         // Auto-refresh every 5 minutes
         setTimeout(() => {
             location.reload();
