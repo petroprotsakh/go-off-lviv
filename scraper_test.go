@@ -5,7 +5,6 @@ import (
 	"time"
 )
 
-// Test parseOutageTime helper function
 func TestParseOutageTime(t *testing.T) {
 	kyiv, _ := time.LoadLocation("Europe/Kyiv")
 
@@ -56,7 +55,6 @@ func TestParseOutageTime(t *testing.T) {
 	}
 }
 
-// Test calculateCurrentPowerState with various scenarios
 func TestCalculateCurrentPowerState(t *testing.T) {
 	kyiv, _ := time.LoadLocation("Europe/Kyiv")
 
@@ -216,7 +214,6 @@ func TestCalculateCurrentPowerState(t *testing.T) {
 	}
 }
 
-// Test calculateCurrentPowerState with no schedule data
 func TestCalculateCurrentPowerState_NoSchedule(t *testing.T) {
 	kyiv, _ := time.LoadLocation("Europe/Kyiv")
 	currentTime, _ := time.ParseInLocation(DateFormat+" 15:04", "26.11.2025 15:00", kyiv)
@@ -266,7 +263,6 @@ func TestCalculateCurrentPowerState_NoSchedule(t *testing.T) {
 	}
 }
 
-// Test findNextOutageForGroup
 func TestFindNextOutageForGroup(t *testing.T) {
 	kyiv, _ := time.LoadLocation("Europe/Kyiv")
 
@@ -328,11 +324,14 @@ func TestFindNextOutageForGroup(t *testing.T) {
 			todayDate := currentTime.Format(DateFormat)
 			tomorrowDate := currentTime.AddDate(0, 0, 1).Format(DateFormat)
 
-			var todaySchedule *DayScheduleInternal
-			var tomorrowSchedule *DayScheduleInternal
+			// Build schedule with all dates present
+			schedule := &ScheduleInternal{
+				Days:      make(map[string]*DayScheduleInternal),
+				FetchedAt: &currentTime,
+			}
 
 			if tt.todayOutages != nil {
-				todaySchedule = &DayScheduleInternal{
+				schedule.Days[todayDate] = &DayScheduleInternal{
 					Date: todayDate,
 					Groups: []GroupInternal{
 						{
@@ -344,7 +343,7 @@ func TestFindNextOutageForGroup(t *testing.T) {
 			}
 
 			if tt.tomorrowOutages != nil {
-				tomorrowSchedule = &DayScheduleInternal{
+				schedule.Days[tomorrowDate] = &DayScheduleInternal{
 					Date: tomorrowDate,
 					Groups: []GroupInternal{
 						{
@@ -355,7 +354,7 @@ func TestFindNextOutageForGroup(t *testing.T) {
 				}
 			}
 
-			result := findNextOutageForGroup("1.1", todayDate, tomorrowDate, todaySchedule, tomorrowSchedule, currentTime)
+			result := findNextOutageForGroup("1.1", schedule, currentTime)
 
 			if tt.expectOutage {
 				if result == nil {
@@ -374,9 +373,49 @@ func TestFindNextOutageForGroup(t *testing.T) {
 			}
 		})
 	}
+
+	// Additional test for extensibility: multiple days beyond today/tomorrow
+	t.Run("extensible to multiple days (finds outage 3 days ahead)", func(t *testing.T) {
+		currentTime, _ := time.ParseInLocation(DateFormat+" 15:04", "26.11.2025 10:00", kyiv)
+
+		// Create schedule with 5 days, outage only on day 3
+		schedule := &ScheduleInternal{
+			Days:      make(map[string]*DayScheduleInternal),
+			FetchedAt: &currentTime,
+		}
+
+		for i := 0; i < 5; i++ {
+			date := currentTime.AddDate(0, 0, i).Format(DateFormat)
+			var outages []TimeRange
+			if i == 3 {
+				// Only day 3 has an outage
+				outages = []TimeRange{{From: "14:00", To: "17:00"}}
+			}
+
+			schedule.Days[date] = &DayScheduleInternal{
+				Date: date,
+				Groups: []GroupInternal{
+					{
+						Name:    "1.1",
+						Outages: outages,
+					},
+				},
+			}
+		}
+
+		result := findNextOutageForGroup("1.1", schedule, currentTime)
+
+		if result == nil {
+			t.Fatal("Expected to find outage 3 days ahead, got nil")
+		}
+
+		expectedTime, _ := time.ParseInLocation(DateFormat+" 15:04", "29.11.2025 14:00", kyiv)
+		if !result.Equal(expectedTime) {
+			t.Errorf("Expected outage at %s (3 days ahead), got %s", expectedTime, result)
+		}
+	})
 }
 
-// Test midnight crossing outages comprehensively - checking times on the next day
 func TestCalculateCurrentPowerState_MidnightCrossing(t *testing.T) {
 	kyiv, _ := time.LoadLocation("Europe/Kyiv")
 
@@ -503,7 +542,6 @@ func TestCalculateCurrentPowerState_MidnightCrossing(t *testing.T) {
 	}
 }
 
-// Test parseHTML with various real-world HTML inputs
 func TestParseHTML(t *testing.T) {
 	tests := []struct {
 		name           string
@@ -751,8 +789,7 @@ func TestParseHTML(t *testing.T) {
 	}
 }
 
-// Test scheduleFromInternal - basic structure conversion
-func TestConvertToGroupCentric(t *testing.T) {
+func TestScheduleFromInternal(t *testing.T) {
 	// Use current time for realistic testing
 	now := time.Now()
 	todayDate := now.Format(DateFormat)
@@ -897,9 +934,77 @@ func TestConvertToGroupCentric(t *testing.T) {
 			t.Errorf("Group 2.1 should have %s", tomorrowDate)
 		}
 	})
+
+	t.Run("extensible to multiple days (not limited to today/tomorrow)", func(t *testing.T) {
+		// Test with 5 different dates to prove extensibility
+		day1 := now.Format(DateFormat)
+		day2 := now.AddDate(0, 0, 1).Format(DateFormat)
+		day3 := now.AddDate(0, 0, 2).Format(DateFormat)
+		day4 := now.AddDate(0, 0, 3).Format(DateFormat)
+		day5 := now.AddDate(0, 0, 4).Format(DateFormat)
+
+		schedule := &ScheduleInternal{
+			Days: map[string]*DayScheduleInternal{
+				day1: {
+					Date:        day1,
+					LastUpdated: &lastUpdated,
+					Groups:      []GroupInternal{{Name: "1.1", HasPower: true, Outages: []TimeRange{}, RawMessage: "День 1"}},
+				},
+				day2: {
+					Date:        day2,
+					LastUpdated: &lastUpdated,
+					Groups:      []GroupInternal{{Name: "1.1", HasPower: false, Outages: []TimeRange{{From: "08:00", To: "10:00"}}, RawMessage: "День 2"}},
+				},
+				day3: {
+					Date:        day3,
+					LastUpdated: &lastUpdated,
+					Groups:      []GroupInternal{{Name: "1.1", HasPower: true, Outages: []TimeRange{}, RawMessage: "День 3"}},
+				},
+				day4: {
+					Date:        day4,
+					LastUpdated: &lastUpdated,
+					Groups:      []GroupInternal{{Name: "1.1", HasPower: false, Outages: []TimeRange{{From: "14:00", To: "17:00"}}, RawMessage: "День 4"}},
+				},
+				day5: {
+					Date:        day5,
+					LastUpdated: &lastUpdated,
+					Groups:      []GroupInternal{{Name: "1.1", HasPower: true, Outages: []TimeRange{}, RawMessage: "День 5"}},
+				},
+			},
+			FetchedAt: &now,
+		}
+
+		result := scheduleFromInternal(schedule)
+
+		if len(result.Groups) != 1 {
+			t.Fatalf("Expected 1 group, got %d", len(result.Groups))
+		}
+
+		g11 := result.Groups["1.1"]
+		if len(g11.Days) != 5 {
+			t.Fatalf("Group 1.1: expected 5 days, got %d", len(g11.Days))
+		}
+
+		// Verify all 5 dates are present
+		for _, date := range []string{day1, day2, day3, day4, day5} {
+			if _, ok := g11.Days[date]; !ok {
+				t.Errorf("Group 1.1 missing date %s", date)
+			}
+		}
+
+		// Verify outages are correctly assigned to each day
+		if len(g11.Days[day2].Outages) != 1 {
+			t.Errorf("Day 2 should have 1 outage, got %d", len(g11.Days[day2].Outages))
+		}
+		if len(g11.Days[day4].Outages) != 1 {
+			t.Errorf("Day 4 should have 1 outage, got %d", len(g11.Days[day4].Outages))
+		}
+		if len(g11.Days[day1].Outages) != 0 {
+			t.Errorf("Day 1 should have 0 outages, got %d", len(g11.Days[day1].Outages))
+		}
+	})
 }
 
-// Test calculateNextOutages - simpler test focusing on the logic
 func TestCalculateNextOutages(t *testing.T) {
 	now := time.Now()
 

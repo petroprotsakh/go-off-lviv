@@ -1,4 +1,4 @@
-# off-lviv ⚡
+# ⚡ off-lviv
 
 Go application for tracking electricity outage schedules in Lviv region, Ukraine.
 
@@ -66,10 +66,11 @@ docker-compose up --build -d
 ### Web Interface
 
 Visit `http://localhost:8080` in your browser to see:
-- Current power outage schedules for today and tomorrow
-- All power groups (1.1, 1.2, 2.1, 2.2, etc.)
+- Current power outage schedules for selected group
+- All available power groups (1.1, 1.2, 2.1, 2.2, etc.)
 - Outage time ranges for each group
-- Last update timestamp
+- Is the group currently powered on?
+- Last schedule update as provided by upstream, last fetch from upstream timestamps
 
 The page automatically refreshes every 5 minutes.
 
@@ -85,38 +86,60 @@ GET /api/schedule
 
 ```json
 {
-  "schedules": {
-    "26.11.2025": {
-      "date": "26.11.2025",
-      "last_updated": "18:45 25.11.2025",
-      "groups": [
-        {
-          "group": "1.1",
-          "has_power": true,
+  "groups": {
+    "1.1": {
+      "name": "1.1",
+      "has_power": true,
+      "next_outage_at": "2025-11-27T11:00:00+02:00",
+      "days": {
+        "26.11.2025": {
           "outages": [],
-          "raw_message": "Група 1.1. Електроенергія є."
+          "raw_message": "Група 1.1. Електроенергія є.",
+          "last_updated": "2025-11-26T19:27:00+02:00"
         },
-        {
-          "group": "1.2",
-          "has_power": false,
+        "27.11.2025": {
+          "outages": [
+            {
+              "from": "11:00",
+              "to": "14:30"
+            }
+          ],
+          "raw_message": "Група 1.1. Електроенергії немає з 11:00 до 14:30.",
+          "last_updated": "2025-11-26T19:05:00+02:00"
+        }
+      }
+    },
+    "1.2": {
+      "name": "1.2",
+      "has_power": true,
+      "next_outage_at": "2025-11-27T18:00:00+02:00",
+      "days": {
+        "26.11.2025": {
           "outages": [
             {
               "from": "14:00",
               "to": "17:30"
             }
           ],
-          "raw_message": "Група 1.2. Електроенергії немає з 14:00 до 17:30."
+          "raw_message": "Група 1.2. Електроенергії немає з 14:00 до 17:30.",
+          "last_updated": "2025-11-26T19:27:00+02:00"
+        },
+        "27.11.2025": {
+          "outages": [
+            {
+              "from": "18:00",
+              "to": "20:00"
+            }
+          ],
+          "raw_message": "Група 1.2. Електроенергії немає з 18:00 до 20:00.",
+          "last_updated": "2025-11-26T19:05:00+02:00"
         }
-      ]
-    },
-    "27.11.2025": { ... }
+      }
+    }
   },
-  "fetched_at": "2025-11-26T11:30:06+02:00"
+  "fetched_at": "2025-11-26T21:35:31.17706+02:00"
 }
 ```
-
-> [!NOTE]
-> Schedules are keyed by date (DD.MM.YYYY format). The API may provide schedules for today, tomorrow, both, or neither depending on availability.
 
 #### Health Check
 

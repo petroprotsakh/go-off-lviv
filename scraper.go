@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -118,11 +119,6 @@ func calculateNextOutages(schedule *ScheduleInternal) {
 	}
 
 	now := time.Now()
-	todayDate := now.Format(DateFormat)
-	tomorrowDate := now.AddDate(0, 0, 1).Format(DateFormat)
-
-	todaySchedule := schedule.Days[todayDate]
-	tomorrowSchedule := schedule.Days[tomorrowDate]
 
 	// Build a map of group -> next outage for all groups we've seen
 	groupNextOutage := make(map[string]*time.Time)
@@ -135,9 +131,9 @@ func calculateNextOutages(schedule *ScheduleInternal) {
 		}
 	}
 
-	// For each group, find the next outage
+	// For each group, find the next outage across all available dates
 	for groupNum := range allGroups {
-		nextOutage := findNextOutageForGroup(groupNum, todayDate, tomorrowDate, todaySchedule, tomorrowSchedule, now)
+		nextOutage := findNextOutageForGroup(groupNum, schedule, now)
 		groupNextOutage[groupNum] = nextOutage
 	}
 
@@ -212,46 +208,58 @@ func isInOutage(outages []TimeRange, date string, now time.Time, location *time.
 	return false
 }
 
-// findNextOutageForGroup finds the next outage for a specific group
+// findNextOutageForGroup finds the next outage for a specific group across all available dates
 // Returns the datetime of the next outage, or nil if no upcoming outage
-func findNextOutageForGroup(groupNum, todayDate, tomorrowDate string, todaySchedule, tomorrowSchedule *DayScheduleInternal, now time.Time) *time.Time {
+func findNextOutageForGroup(groupNum string, schedule *ScheduleInternal, now time.Time) *time.Time {
 	location := now.Location()
 
-	// Check today's outages first
-	if todaySchedule != nil {
-		for _, group := range todaySchedule.Groups {
-			if group.Name == groupNum && len(group.Outages) > 0 {
-				for _, outage := range group.Outages {
-					outageTime, err := parseOutageTime(todayDate, outage.From, location)
-					if err != nil {
-						log.Printf("WARNING: Failed to parse outage time: %v", err)
-						continue
-					}
-
-					// If this outage is in the future, it's the next one
-					if outageTime.After(now) {
-						return &outageTime
-					}
-				}
-			}
-		}
+	// Collect all dates and sort them chronologically
+	var dates []string
+	for date := range schedule.Days {
+		dates = append(dates, date)
 	}
 
-	// No future outages today, check tomorrow
-	if tomorrowSchedule != nil {
-		for _, group := range tomorrowSchedule.Groups {
-			if group.Name == groupNum && len(group.Outages) > 0 {
-				outageTime, err := parseOutageTime(tomorrowDate, group.Outages[0].From, location)
+	// Sort dates in ascending order (chronologically)
+	// Date format is DD.MM.YYYY, so we need to convert for proper sorting
+	sort.Slice(dates, func(i, j int) bool {
+		timeI, errI := time.ParseInLocation(DateFormat, dates[i], location)
+		timeJ, errJ := time.ParseInLocation(DateFormat, dates[j], location)
+		if errI != nil || errJ != nil {
+			return dates[i] < dates[j] // Fallback to string comparison
+		}
+		return timeI.Before(timeJ)
+	})
+
+	// Iterate through all dates chronologically
+	for _, date := range dates {
+		daySchedule := schedule.Days[date]
+		if daySchedule == nil {
+			continue
+		}
+
+		// Find this group in the current date
+		for _, group := range daySchedule.Groups {
+			if group.Name != groupNum {
+				continue
+			}
+
+			// Check all outages for this group on this date
+			for _, outage := range group.Outages {
+				outageTime, err := parseOutageTime(date, outage.From, location)
 				if err != nil {
-					log.Printf("WARNING: Failed to parse tomorrow's outage time: %v", err)
-					return nil
+					log.Printf("WARNING: Failed to parse outage time for %s on %s: %v", groupNum, date, err)
+					continue
 				}
-				return &outageTime
+
+				// If this outage is in the future, it's the next one
+				if outageTime.After(now) {
+					return &outageTime
+				}
 			}
 		}
 	}
 
-	// No outages found
+	// No future outages found across all dates
 	return nil
 }
 
@@ -267,13 +275,7 @@ func scheduleFromInternal(schedule *ScheduleInternal) *Schedule {
 		}
 	}
 
-	todayDate := now.Format(DateFormat)
-	tomorrowDate := now.AddDate(0, 0, 1).Format(DateFormat)
-
-	todaySchedule := schedule.Days[todayDate]
-	tomorrowSchedule := schedule.Days[tomorrowDate]
-
-	// Collect all unique groups
+	// Collect all unique groups across all dates
 	allGroups := make(map[string]bool)
 	for _, daySchedule := range schedule.Days {
 		for _, group := range daySchedule.Groups {
@@ -291,31 +293,18 @@ func scheduleFromInternal(schedule *ScheduleInternal) *Schedule {
 			HasPower: true, // Default to true, will be set to false if in outage
 		}
 
-		// Find this group in today's schedule
-		if todaySchedule != nil {
-			for _, g := range todaySchedule.Groups {
+		for date, daySchedule := range schedule.Days {
+			// Find this group in the current date's schedule
+			for _, g := range daySchedule.Groups {
 				if g.Name == groupNum {
-					gs.Days[todaySchedule.Date] = &DaySchedule{
+					gs.Days[date] = &DaySchedule{
 						Outages:     g.Outages,
 						RawMessage:  g.RawMessage,
-						LastUpdated: todaySchedule.LastUpdated,
+						LastUpdated: daySchedule.LastUpdated,
 					}
-					gs.NextOutageAt = g.NextOutageAt
-					break
-				}
-			}
-		}
 
-		// Find this group in tomorrow's schedule
-		if tomorrowSchedule != nil {
-			for _, g := range tomorrowSchedule.Groups {
-				if g.Name == groupNum {
-					gs.Days[tomorrowSchedule.Date] = &DaySchedule{
-						Outages:     g.Outages,
-						RawMessage:  g.RawMessage,
-						LastUpdated: tomorrowSchedule.LastUpdated,
-					}
-					// If we didn't get next_outage_at from today, use tomorrow's
+					// Use the first non-nil NextOutageAt we encounter
+					// (calculateNextOutages ensures all instances have the same value)
 					if gs.NextOutageAt == nil {
 						gs.NextOutageAt = g.NextOutageAt
 					}
@@ -324,9 +313,7 @@ func scheduleFromInternal(schedule *ScheduleInternal) *Schedule {
 			}
 		}
 
-		// Calculate current power state: is power on RIGHT NOW?
 		gs.HasPower = calculateCurrentPowerState(gs, now)
-
 		groupSchedules[groupNum] = gs
 	}
 
