@@ -39,7 +39,12 @@ func FetchSchedule() (*Schedule, bool, error) {
 		// Network errors should retry
 		return nil, true, fmt.Errorf("network error: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func(Body io.ReadCloser) {
+		err := Body.Close()
+		if err != nil {
+			log.Printf("WARNING: Failed to close HTTP response body: %v", err)
+		}
+	}(resp.Body)
 
 	if resp.StatusCode != http.StatusOK {
 		// HTTP errors should retry
