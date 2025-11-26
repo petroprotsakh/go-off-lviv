@@ -20,3 +20,19 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           version: v2.6.2
+
+  tests:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: '.go-version'
+
+      - name: Run Unit Tests
+        run: make test

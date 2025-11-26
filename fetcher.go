@@ -121,7 +121,7 @@ func (sf *ScheduleFetcher) fetchWithRetry() {
 			sf.metrics.RecordScheduleFetch(true)
 		}
 
-		log.Printf("Successfully fetched %d schedule(s) at %v", len(schedule.Schedules), schedule.FetchedAt.Format(time.RFC3339))
+		log.Printf("Successfully fetched %d group(s) at %v", len(schedule.Groups), schedule.FetchedAt.Format(time.RFC3339))
 		return
 	}
 }

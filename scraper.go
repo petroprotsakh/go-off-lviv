@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -34,6 +35,8 @@ type MenuItem struct {
 // FetchSchedule fetches and parses the power outage schedule from the API.
 // Returns (schedule, shouldRetry, error)
 func FetchSchedule() (*Schedule, bool, error) {
+	now := time.Now()
+
 	resp, err := http.Get(apiURL)
 	if err != nil {
 		// Network errors should retry
@@ -68,14 +71,14 @@ func FetchSchedule() (*Schedule, bool, error) {
 		// No menus in response - not an error, just no data
 		log.Printf("WARNING: No menus found in API response")
 		return &Schedule{
-			Schedules: make(map[string]*DaySchedule),
-			FetchedAt: time.Now(),
+			Groups:    make(map[string]*GroupSchedule),
+			FetchedAt: &now,
 		}, false, nil
 	}
 
-	schedule := &Schedule{
-		Schedules: make(map[string]*DaySchedule),
-		FetchedAt: time.Now(),
+	schedule := &ScheduleInternal{
+		Days:      make(map[string]*DayScheduleInternal),
+		FetchedAt: &now,
 	}
 
 	for _, menu := range apiResp.HydraMember {
@@ -95,20 +98,234 @@ func FetchSchedule() (*Schedule, bool, error) {
 				continue
 			}
 
-			schedule.Schedules[daySchedule.Date] = daySchedule
+			schedule.Days[daySchedule.Date] = daySchedule
 		}
 	}
 
-	if len(schedule.Schedules) == 0 {
+	if len(schedule.Days) == 0 {
 		log.Printf("WARNING: No valid schedules parsed from API response")
 	}
 
-	return schedule, false, nil
+	// Calculate next outage for each group
+	calculateNextOutages(schedule)
+
+	return scheduleFromInternal(schedule), false, nil
+}
+
+// calculateNextOutages populates the NextOutageAt field for each group
+func calculateNextOutages(schedule *ScheduleInternal) {
+	if schedule == nil || len(schedule.Days) == 0 {
+		return
+	}
+
+	now := time.Now()
+
+	// Build a map of group -> next outage for all groups we've seen
+	groupNextOutage := make(map[string]*time.Time)
+
+	// First, collect all unique groups
+	allGroups := make(map[string]bool)
+	for _, daySchedule := range schedule.Days {
+		for _, group := range daySchedule.Groups {
+			allGroups[group.Name] = true
+		}
+	}
+
+	// For each group, find the next outage across all available dates
+	for groupNum := range allGroups {
+		nextOutage := findNextOutageForGroup(groupNum, schedule, now)
+		groupNextOutage[groupNum] = nextOutage
+	}
+
+	// Update all groups in all schedules with their next outage
+	for _, daySchedule := range schedule.Days {
+		for i := range daySchedule.Groups {
+			group := &daySchedule.Groups[i]
+			group.NextOutageAt = groupNextOutage[group.Name]
+		}
+	}
+}
+
+// parseOutageTime parses a date and time string into a time.Time in the specified location
+func parseOutageTime(date, timeStr string, location *time.Location) (time.Time, error) {
+	return time.ParseInLocation(DateFormat+" 15:04", date+" "+timeStr, location)
+}
+
+// calculateCurrentPowerState determines if power is on RIGHT NOW for a group
+// Returns true if power is on, false if currently in an outage
+func calculateCurrentPowerState(gs *GroupSchedule, now time.Time) bool {
+	location := now.Location()
+	todayDate := now.Format(DateFormat)
+	yesterdayDate := now.AddDate(0, 0, -1).Format(DateFormat)
+
+	// Check today's schedule for outages
+	if dayInfo, ok := gs.Days[todayDate]; ok && dayInfo != nil {
+		if isInOutage(dayInfo.Outages, todayDate, now, location) {
+			return false
+		}
+	}
+
+	// Also check yesterday's schedule for outages that might cross midnight into today
+	if dayInfo, ok := gs.Days[yesterdayDate]; ok && dayInfo != nil {
+		if isInOutage(dayInfo.Outages, yesterdayDate, now, location) {
+			return false
+		}
+	}
+
+	// Not in any outage window, power is ON
+	return true
+}
+
+// isInOutage checks if the current time falls within any of the outages for a given date
+func isInOutage(outages []TimeRange, date string, now time.Time, location *time.Location) bool {
+	for _, outage := range outages {
+		outageStart, err := parseOutageTime(date, outage.From, location)
+		if err != nil {
+			log.Printf("WARNING: Failed to parse outage start time: %v", err)
+			continue
+		}
+
+		outageEnd, err := parseOutageTime(date, outage.To, location)
+		if err != nil {
+			log.Printf("WARNING: Failed to parse outage end time: %v", err)
+			continue
+		}
+
+		// Handle outage crossing midnight (e.g., 23:00 to 01:00)
+		// In this case, end time is smaller than start time (e.g., "01:00" < "23:00")
+		if outage.To < outage.From {
+			// Outage crosses midnight - add a day to end time
+			outageEnd = outageEnd.AddDate(0, 0, 1)
+		}
+
+		// Check if current time is within this outage window
+		// Use >= and < to include start time but exclude end time
+		if (now.Equal(outageStart) || now.After(outageStart)) && now.Before(outageEnd) {
+			return true // In outage
+		}
+	}
+
+	return false
+}
+
+// findNextOutageForGroup finds the next outage for a specific group across all available dates
+// Returns the datetime of the next outage, or nil if no upcoming outage
+func findNextOutageForGroup(groupNum string, schedule *ScheduleInternal, now time.Time) *time.Time {
+	location := now.Location()
+
+	// Collect all dates and sort them chronologically
+	var dates []string
+	for date := range schedule.Days {
+		dates = append(dates, date)
+	}
+
+	// Sort dates in ascending order (chronologically)
+	// Date format is DD.MM.YYYY, so we need to convert for proper sorting
+	sort.Slice(dates, func(i, j int) bool {
+		timeI, errI := time.ParseInLocation(DateFormat, dates[i], location)
+		timeJ, errJ := time.ParseInLocation(DateFormat, dates[j], location)
+		if errI != nil || errJ != nil {
+			return dates[i] < dates[j] // Fallback to string comparison
+		}
+		return timeI.Before(timeJ)
+	})
+
+	// Iterate through all dates chronologically
+	for _, date := range dates {
+		daySchedule := schedule.Days[date]
+		if daySchedule == nil {
+			continue
+		}
+
+		// Find this group in the current date
+		for _, group := range daySchedule.Groups {
+			if group.Name != groupNum {
+				continue
+			}
+
+			// Check all outages for this group on this date
+			for _, outage := range group.Outages {
+				outageTime, err := parseOutageTime(date, outage.From, location)
+				if err != nil {
+					log.Printf("WARNING: Failed to parse outage time for %s on %s: %v", groupNum, date, err)
+					continue
+				}
+
+				// If this outage is in the future, it's the next one
+				if outageTime.After(now) {
+					return &outageTime
+				}
+			}
+		}
+	}
+
+	// No future outages found across all dates
+	return nil
+}
+
+// scheduleFromInternal transforms an internal date-centric schedule structure (as received from the external source)
+// into a group-centric schedule which is more correct and easier to use for consumers.
+func scheduleFromInternal(schedule *ScheduleInternal) *Schedule {
+	now := time.Now()
+
+	if schedule == nil {
+		return &Schedule{
+			Groups:    make(map[string]*GroupSchedule),
+			FetchedAt: &now,
+		}
+	}
+
+	// Collect all unique groups across all dates
+	allGroups := make(map[string]bool)
+	for _, daySchedule := range schedule.Days {
+		for _, group := range daySchedule.Groups {
+			allGroups[group.Name] = true
+		}
+	}
+
+	// Build the group-centric response
+	groupSchedules := make(map[string]*GroupSchedule)
+
+	for groupNum := range allGroups {
+		gs := &GroupSchedule{
+			Name:     groupNum,
+			Days:     make(map[string]*DaySchedule),
+			HasPower: true, // Default to true, will be set to false if in outage
+		}
+
+		for date, daySchedule := range schedule.Days {
+			// Find this group in the current date's schedule
+			for _, g := range daySchedule.Groups {
+				if g.Name == groupNum {
+					gs.Days[date] = &DaySchedule{
+						Outages:     g.Outages,
+						RawMessage:  g.RawMessage,
+						LastUpdated: daySchedule.LastUpdated,
+					}
+
+					// Use the first non-nil NextOutageAt we encounter
+					// (calculateNextOutages ensures all instances have the same value)
+					if gs.NextOutageAt == nil {
+						gs.NextOutageAt = g.NextOutageAt
+					}
+					break
+				}
+			}
+		}
+
+		gs.HasPower = calculateCurrentPowerState(gs, now)
+		groupSchedules[groupNum] = gs
+	}
+
+	return &Schedule{
+		Groups:    groupSchedules,
+		FetchedAt: schedule.FetchedAt,
+	}
 }
 
 // parseHTML parses the HTML content and extracts schedule information.
 // Returns nil if date cannot be extracted
-func parseHTML(rawHTML string) (*DaySchedule, error) {
+func parseHTML(rawHTML string) (*DayScheduleInternal, error) {
 	doc, err := html.Parse(strings.NewReader(rawHTML))
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse HTML: %w", err)
@@ -144,8 +361,8 @@ func parseHTML(rawHTML string) (*DaySchedule, error) {
 		return nil, nil
 	}
 
-	daySchedule := &DaySchedule{
-		Groups: []GroupStatus{},
+	daySchedule := &DayScheduleInternal{
+		Groups: []GroupInternal{},
 	}
 
 	// First line - the schedule date:
@@ -166,7 +383,20 @@ func parseHTML(rawHTML string) (*DaySchedule, error) {
 		dateMatches := dateRegex.FindStringSubmatch(paragraphs[1])
 
 		if len(timeMatches) > 0 && len(dateMatches) > 0 {
-			daySchedule.LastUpdated = timeMatches[1] + " " + dateMatches[1]
+			// Parse as time.Time with Europe/Kyiv timezone
+			lastUpdatedStr := dateMatches[1] + " " + timeMatches[1]
+			kyivLocation, err := time.LoadLocation("Europe/Kyiv")
+			if err != nil {
+				log.Printf("WARNING: Failed to load Europe/Kyiv timezone: %v", err)
+				kyivLocation = time.FixedZone("EET", 2*60*60) // Fallback to UTC+2
+			}
+
+			lastUpdated, err := time.ParseInLocation(DateFormat+" 15:04", lastUpdatedStr, kyivLocation)
+			if err != nil {
+				log.Printf("WARNING: Failed to parse last_updated time '%s': %v", lastUpdatedStr, err)
+			} else {
+				daySchedule.LastUpdated = &lastUpdated
+			}
 		}
 	}
 
@@ -181,8 +411,8 @@ func parseHTML(rawHTML string) (*DaySchedule, error) {
 			groupNum := matches[1]
 			statusText := strings.TrimSpace(matches[2])
 
-			status := GroupStatus{
-				Group:      groupNum,
+			status := GroupInternal{
+				Name:       groupNum,
 				RawMessage: p,
 				Outages:    []TimeRange{},
 			}
