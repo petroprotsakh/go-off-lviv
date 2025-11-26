@@ -13,6 +13,7 @@ FROM alpine:latest
 
 # Install ca-certificates for HTTPS requests
 RUN apk --no-cache add ca-certificates tzdata
+ENV TZ=Europe/Kyiv
 
 WORKDIR /root/
 COPY --from=builder /app/off-lviv .

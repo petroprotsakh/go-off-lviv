@@ -58,7 +58,7 @@ docker run --rm -p 8080:8080 off-lviv:latest
 Rename `docker-compose-sample.yml` to `docker-compose.yml` and make the necessary adjustments.
 
 ```bash
-docker-compose up -d
+docker-compose up --build -d
 ```
 
 ## Usage
