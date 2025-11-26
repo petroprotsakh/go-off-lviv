@@ -2,7 +2,7 @@
 
 Go application for tracking electricity outage schedules in Lviv region, Ukraine.
 
-> [!NOTE]
+> [!TIP]
 > TL;DR: робилось чисто для інтеграції розкладу в [Home Assistant](https://www.home-assistant.io/) для деяких корисних автоматизацій дому.
 > У кожного обленерго свої форми поширення даних, наш постить графіки в картинках і HTML :)
 > Потрібен був доступний структурований графік, тому от.
@@ -115,7 +115,7 @@ GET /api/schedule
 }
 ```
 
-> [!INFO]
+> [!NOTE]
 > Schedules are keyed by date (DD.MM.YYYY format). The API may provide schedules for today, tomorrow, both, or neither depending on availability.
 
 #### Health Check
