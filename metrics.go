@@ -64,6 +64,22 @@ func stripPort(addr string) string {
 	return addr
 }
 
+// shouldExcludeFromGrouping returns true if the path should be excluded from detailed metrics
+// These are typically automated requests that don't represent actual user activity
+// Note: favicon.ico and robots.txt are served without logging middleware, so they never reach metrics
+func shouldExcludeFromGrouping(path string) bool {
+	switch path {
+	case "/favicon.ico":
+		return true // Automatic browser request (served without logging)
+	case "/robots.txt":
+		return true // Automatic crawler request (served without logging)
+	case "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png":
+		return true // Automatic iOS Safari requests
+	default:
+		return false
+	}
+}
+
 // RecordRequest logs a request and updates metrics
 func (m *Metrics) RecordRequest(path, ip, userAgent string) {
 	m.totalRequests.Add(1)
@@ -78,6 +94,11 @@ func (m *Metrics) RecordRequest(path, ip, userAgent string) {
 		m.apiRequests.Add(1)
 	case "/health":
 		m.healthRequests.Add(1)
+	}
+
+	// Skip grouping for automated browser/crawler requests
+	if shouldExcludeFromGrouping(path) {
+		return
 	}
 
 	// Track unique IPs

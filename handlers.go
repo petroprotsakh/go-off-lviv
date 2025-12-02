@@ -108,3 +108,28 @@ func (s *Server) HandleHealth(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 }
+
+// HandleFavicon serves an emoji as favicon
+func (s *Server) HandleFavicon(w http.ResponseWriter, _ *http.Request) {
+	svg := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+		<text y="85" font-size="90">⚡</text>
+	</svg>`
+
+	w.Header().Set("Content-Type", "image/svg+xml")
+	w.Header().Set("Cache-Control", "public, max-age=86400") // Cache for 1 day
+	_, _ = w.Write([]byte(svg))
+}
+
+// HandleRobotsTxt serves robots.txt
+func (s *Server) HandleRobotsTxt(w http.ResponseWriter, _ *http.Request) {
+	robotsTxt := `User-agent: *
+Allow: /
+Allow: /api/schedule
+Disallow: /metrics
+Disallow: /health
+`
+
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=86400") // Cache for 1 day
+	_, _ = w.Write([]byte(robotsTxt))
+}

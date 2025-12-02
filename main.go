@@ -31,6 +31,8 @@ func main() {
 	mux.HandleFunc("/", LoggingMiddleware(metrics, server.HandleIndex))
 	mux.HandleFunc("/api/schedule", LoggingMiddleware(metrics, server.HandleAPI))
 	mux.HandleFunc("/health", LoggingMiddleware(metrics, server.HandleHealth))
+	mux.HandleFunc("/favicon.ico", server.HandleFavicon)
+	mux.HandleFunc("/robots.txt", server.HandleRobotsTxt)
 	mux.HandleFunc("/metrics", server.HandleMetrics)
 	mux.HandleFunc("/metrics/requests", server.HandleRecentRequests)
 
