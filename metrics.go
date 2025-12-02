@@ -64,20 +64,19 @@ func stripPort(addr string) string {
 	return addr
 }
 
-// shouldExcludeFromGrouping returns true if the path should be excluded from detailed metrics
+// excludedPaths lists paths that should not appear in detailed metrics
 // These are typically automated requests that don't represent actual user activity
-// Note: favicon.ico and robots.txt are served without logging middleware, so they never reach metrics
+var excludedPaths = map[string]bool{
+	"/favicon.ico":                      true, // Browser
+	"/robots.txt":                       true, // Crawler
+	"/apple-touch-icon.png":             true, // iOS Safari
+	"/apple-touch-icon-precomposed.png": true, // iOS Safari
+	"/.well-known/appspecific/com.chrome.devtools.json": true, // Chrome DevTools noise
+}
+
+// shouldExcludeFromGrouping returns true if the path should be excluded from detailed metrics
 func shouldExcludeFromGrouping(path string) bool {
-	switch path {
-	case "/favicon.ico":
-		return true // Automatic browser request (served without logging)
-	case "/robots.txt":
-		return true // Automatic crawler request (served without logging)
-	case "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png":
-		return true // Automatic iOS Safari requests
-	default:
-		return false
-	}
+	return excludedPaths[path]
 }
 
 // RecordRequest logs a request and updates metrics

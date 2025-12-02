@@ -208,26 +208,35 @@ func TestExcludedPathsNotGrouped(t *testing.T) {
 	m.RecordRequest("/favicon.ico", "192.168.1.100", "Mozilla/5.0")
 	m.RecordRequest("/robots.txt", "192.168.1.100", "Googlebot")
 	m.RecordRequest("/apple-touch-icon.png", "192.168.1.100", "Safari")
+	m.RecordRequest("/.well-known/appspecific/com.chrome.devtools.json", "192.168.1.100", "Chrome/142.0")
 
 	stats := m.GetStats()
 
-	// Total requests should include everything (5 + 3 excluded = 8... wait, 2 normal + 5 excluded = 7)
+	// Total requests should include everything: 2 normal + 6 excluded = 8
 	totalRequests := stats["total_requests"].(int64)
-	if totalRequests != 7 {
-		t.Errorf("Expected 7 total requests, got %d", totalRequests)
+	if totalRequests != 8 {
+		t.Errorf("Expected 8 total requests, got %d", totalRequests)
 	}
 
 	// But grouped requests should only have 2 patterns (/, /api/schedule)
-	// favicon, robots, apple-touch-icon should be excluded
+	// All other paths should be excluded
 	requests := m.GetRecentRequests(100)
 	if len(requests) != 2 {
-		t.Errorf("Expected 2 grouped requests (excluded favicon, robots, apple-touch-icon), got %d", len(requests))
+		t.Errorf("Expected 2 grouped requests (excluded automated paths), got %d", len(requests))
 	}
 
 	// Verify the excluded paths are not in the groups
+	excludedPaths := []string{
+		"/favicon.ico",
+		"/robots.txt",
+		"/apple-touch-icon.png",
+		"/.well-known/appspecific/com.chrome.devtools.json",
+	}
 	for _, group := range requests {
-		if group.Path == "/favicon.ico" || group.Path == "/robots.txt" || group.Path == "/apple-touch-icon.png" {
-			t.Errorf("Excluded path %s should not appear in grouped requests", group.Path)
+		for _, excluded := range excludedPaths {
+			if group.Path == excluded {
+				t.Errorf("Excluded path %s should not appear in grouped requests", group.Path)
+			}
 		}
 	}
 }
@@ -244,6 +253,7 @@ func TestShouldExcludeFromGrouping(t *testing.T) {
 		{"/robots.txt", true},
 		{"/apple-touch-icon.png", true},
 		{"/apple-touch-icon-precomposed.png", true},
+		{"/.well-known/appspecific/com.chrome.devtools.json", true},
 		{"/metrics", false},
 		{"/some/random/path", false},
 	}
