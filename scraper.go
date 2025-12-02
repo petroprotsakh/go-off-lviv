@@ -16,7 +16,8 @@ import (
 
 const apiURL = "https://api.loe.lviv.ua/api/menus?page=1&type=photo-grafic"
 
-// APIResponse represents the Symfony API Platform response
+// APIResponse represents the Symfony API Platform response (Hydra JSON-LD format)
+// Note: The API inconsistently returns either this format or a plain array.
 type APIResponse struct {
 	HydraMember []Menu `json:"hydra:member"`
 }
@@ -60,14 +61,35 @@ func FetchSchedule() (*Schedule, bool, error) {
 		return nil, true, fmt.Errorf("failed to read response: %w", err)
 	}
 
+	// Try to parse the response - the API may unpredictably return data in two formats:
+	// 1. Hydra JSON-LD format: {"hydra:member": [...]}
+	// 2. Plain array format: [...]
+	var menus []Menu
+
+	// First try the Hydra format
 	var apiResp APIResponse
-	if err := json.Unmarshal(body, &apiResp); err != nil {
-		// Malformed JSON is a data issue, log error but don't retry
-		log.Printf("ERROR: Failed to parse API response JSON: %v", err)
-		return nil, false, fmt.Errorf("malformed JSON response")
+	hydraErr := json.Unmarshal(body, &apiResp)
+
+	if hydraErr == nil {
+		menus = apiResp.HydraMember
+		log.Printf("DEBUG: Parsed API response as Hydra format (%d menus)", len(menus))
+	} else {
+		// Try plain array
+		if err := json.Unmarshal(body, &menus); err != nil {
+			log.Printf("ERROR: Failed to parse API response")
+			log.Printf("  Hydra format error: %v", hydraErr)
+			log.Printf("  Array format error: %v", err)
+			previewLen := 200
+			if len(body) < previewLen {
+				previewLen = len(body)
+			}
+			log.Printf("DEBUG: Response body preview: %s", string(body[:previewLen]))
+			return nil, false, fmt.Errorf("malformed JSON response")
+		}
+		log.Printf("DEBUG: Parsed API response as plain array format (%d menus)", len(menus))
 	}
 
-	if len(apiResp.HydraMember) == 0 {
+	if len(menus) == 0 {
 		// No menus in response - not an error, just no data
 		log.Printf("WARNING: No menus found in API response")
 		return &Schedule{
@@ -81,7 +103,7 @@ func FetchSchedule() (*Schedule, bool, error) {
 		FetchedAt: &now,
 	}
 
-	for _, menu := range apiResp.HydraMember {
+	for _, menu := range menus {
 		for _, item := range menu.MenuItems {
 			if item.RawHTML == "" {
 				continue
@@ -148,6 +170,15 @@ func calculateNextOutages(schedule *ScheduleInternal) {
 
 // parseOutageTime parses a date and time string into a time.Time in the specified location
 func parseOutageTime(date, timeStr string, location *time.Location) (time.Time, error) {
+	// Handle the special case of "24:00" as the midnight of the next day
+	if timeStr == "24:00" {
+		t, err := time.ParseInLocation(DateFormat+" 15:04", date+" 00:00", location)
+		if err != nil {
+			return time.Time{}, err
+		}
+		return t.AddDate(0, 0, 1), nil
+	}
+
 	return time.ParseInLocation(DateFormat+" 15:04", date+" "+timeStr, location)
 }
 
