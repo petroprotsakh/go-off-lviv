@@ -105,7 +105,6 @@ func (m *Metrics) RecordRequest(path, ip, userAgent string) {
 		}
 	}
 
-	// Clean up old data (keep only last 24 hours)
 	cutoff := now.Add(-24 * time.Hour)
 
 	// Clean old unique IPs
@@ -115,10 +114,27 @@ func (m *Metrics) RecordRequest(path, ip, userAgent string) {
 		}
 	}
 
-	// Clean old requests
+	// Clean old requests (keep last 24 hours)
 	for key, group := range m.groupedRequests {
 		if group.LastSeen.Before(cutoff) {
 			delete(m.groupedRequests, key)
+		}
+	}
+
+	// Clean old requests (keep 1000 most recent groups)
+	if len(m.groupedRequests) > 1000 {
+		groups := make([]*RequestGroup, 0, len(m.groupedRequests))
+		for _, group := range m.groupedRequests {
+			groups = append(groups, group)
+		}
+
+		sort.Slice(groups, func(i, j int) bool {
+			return groups[i].LastSeen.Before(groups[j].LastSeen)
+		})
+
+		toRemove := len(groups) - 1000
+		for i := 0; i < toRemove; i++ {
+			delete(m.groupedRequests, groups[i].groupKey)
 		}
 	}
 }
@@ -144,15 +160,6 @@ func (m *Metrics) GetStats() map[string]interface{} {
 	uptime := time.Since(m.startTime)
 	uniqueIPCount := len(m.uniqueIPs)
 
-	// Calculate requests in last hour
-	var requestsLastHour int64
-	hourAgo := time.Now().Add(-1 * time.Hour)
-	for _, group := range m.groupedRequests {
-		if group.LastSeen.After(hourAgo) {
-			requestsLastHour += int64(group.Count)
-		}
-	}
-
 	return map[string]interface{}{
 		"uptime_seconds":         int64(uptime.Seconds()),
 		"uptime_human":           uptime.Round(time.Second).String(),
@@ -161,7 +168,6 @@ func (m *Metrics) GetStats() map[string]interface{} {
 		"api_requests":           m.apiRequests.Load(),
 		"health_requests":        m.healthRequests.Load(),
 		"unique_ips_24h":         uniqueIPCount,
-		"requests_last_hour":     requestsLastHour,
 		"unique_patterns_24h":    len(m.groupedRequests),
 		"schedule_fetch_success": m.scheduleSuccess.Load(),
 		"schedule_fetch_failed":  m.scheduleFailed.Load(),
