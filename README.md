@@ -161,7 +161,9 @@ Returns usage statistics including unique users, request counts, and uptime.
 GET /metrics/requests
 ```
 
-Returns recent request logs (last 100 requests with IP, timestamp, and user agent).
+Returns grouped request logs (last 100 unique request patterns with counts, IPs, and timestamps).
+
+Requests are grouped by: path + IP + user agent.
 
 ## Persistence and Configuration
 

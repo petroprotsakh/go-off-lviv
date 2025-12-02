@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 )
@@ -37,6 +38,13 @@ func TestParseOutageTime(t *testing.T) {
 			wantErr:  false,
 		},
 		{
+			name:     "24:00 (midnight next day)",
+			date:     "26.11.2025",
+			timeStr:  "24:00",
+			location: kyiv,
+			wantErr:  false,
+		},
+		{
 			name:     "invalid time format",
 			date:     "26.11.2025",
 			timeStr:  "25:00",
@@ -47,12 +55,56 @@ func TestParseOutageTime(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := parseOutageTime(tt.date, tt.timeStr, tt.location)
+			result, err := parseOutageTime(tt.date, tt.timeStr, tt.location)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("parseOutageTime() error = %v, wantErr %v", err, tt.wantErr)
 			}
+
+			// Special verification for 24:00 - should be next day at 00:00
+			if tt.timeStr == "24:00" && err == nil {
+				expected, _ := time.ParseInLocation(DateFormat+" 15:04", "27.11.2025 00:00", tt.location)
+				if !result.Equal(expected) {
+					t.Errorf("parseOutageTime() with 24:00 = %v, want %v (next day at midnight)", result, expected)
+				}
+			}
 		})
 	}
+}
+
+func TestParseOutageTime24Hour(t *testing.T) {
+	kyiv, _ := time.LoadLocation("Europe/Kyiv")
+
+	t.Run("outage ending at 24:00", func(t *testing.T) {
+		// Test outage from 21:00 to 24:00 (midnight next day)
+		date := "02.12.2025"
+
+		start, err := parseOutageTime(date, "21:00", kyiv)
+		if err != nil {
+			t.Fatalf("Failed to parse start time: %v", err)
+		}
+
+		end, err := parseOutageTime(date, "24:00", kyiv)
+		if err != nil {
+			t.Fatalf("Failed to parse end time (24:00): %v", err)
+		}
+
+		// Verify start is on Dec 2 at 21:00
+		expectedStart, _ := time.ParseInLocation("2006-01-02 15:04", "2025-12-02 21:00", kyiv)
+		if !start.Equal(expectedStart) {
+			t.Errorf("Start time mismatch: got %v, want %v", start, expectedStart)
+		}
+
+		// Verify end is on Dec 3 at 00:00 (next day)
+		expectedEnd, _ := time.ParseInLocation("2006-01-02 15:04", "2025-12-03 00:00", kyiv)
+		if !end.Equal(expectedEnd) {
+			t.Errorf("End time mismatch: got %v, want %v", end, expectedEnd)
+		}
+
+		// Verify end is after start
+		if !end.After(start) {
+			t.Error("End time (24:00 converted to next day 00:00) should be after start time")
+		}
+	})
 }
 
 func TestCalculateCurrentPowerState(t *testing.T) {
@@ -1070,4 +1122,119 @@ func TestCalculateNextOutages(t *testing.T) {
 			t.Log("Note: No NextOutageAt set - this is OK if tomorrow's outage at 08:00 is already in the past")
 		}
 	})
+}
+
+func TestAPIResponseFormats(t *testing.T) {
+	// Test menu data
+	menuJSON := `{
+		"id": 9,
+		"name": "Test Menu",
+		"type": "photo-grafic",
+		"menuItems": [
+			{
+				"name": "Today",
+				"rawHtml": "<p>Графік погодинних відключень на 26.11.2025</p>"
+			}
+		]
+	}`
+
+	tests := []struct {
+		name         string
+		responseBody string
+		expectError  bool
+		expectCount  int
+	}{
+		{
+			name: "Hydra JSON-LD format",
+			responseBody: `{
+				"@context": "/api/contexts/Menu",
+				"@id": "/api/menus",
+				"@type": "hydra:Collection",
+				"hydra:member": [` + menuJSON + `]
+			}`,
+			expectError: false,
+			expectCount: 1,
+		},
+		{
+			name:         "Plain array format",
+			responseBody: `[` + menuJSON + `]`,
+			expectError:  false,
+			expectCount:  1,
+		},
+		{
+			name: "Hydra format with multiple menus",
+			responseBody: `{
+				"hydra:member": [` + menuJSON + `,` + menuJSON + `]
+			}`,
+			expectError: false,
+			expectCount: 2,
+		},
+		{
+			name:         "Plain array with multiple menus",
+			responseBody: `[` + menuJSON + `,` + menuJSON + `]`,
+			expectError:  false,
+			expectCount:  2,
+		},
+		{
+			name:         "Empty Hydra response",
+			responseBody: `{"hydra:member": []}`,
+			expectError:  false,
+			expectCount:  0,
+		},
+		{
+			name:         "Empty array response",
+			responseBody: `[]`,
+			expectError:  false,
+			expectCount:  0,
+		},
+		{
+			name:         "Invalid JSON",
+			responseBody: `{invalid json`,
+			expectError:  true,
+			expectCount:  0,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := []byte(tt.responseBody)
+			var menus []Menu
+
+			// Replicate the actual parsing logic from FetchSchedule
+			var apiResp APIResponse
+			hydraErr := json.Unmarshal(body, &apiResp)
+
+			if hydraErr == nil {
+				// Hydra format parsed successfully (even if empty)
+				menus = apiResp.HydraMember
+			} else {
+				// Hydra format failed, try plain array
+				if err := json.Unmarshal(body, &menus); err != nil {
+					if !tt.expectError {
+						t.Errorf("Failed to parse response in either format. Hydra error: %v, Array error: %v", hydraErr, err)
+					}
+					return
+				}
+			}
+
+			if tt.expectError {
+				t.Error("Expected error but parsing succeeded")
+				return
+			}
+
+			if len(menus) != tt.expectCount {
+				t.Errorf("Expected %d menus, got %d", tt.expectCount, len(menus))
+			}
+
+			// Verify menu data is properly parsed
+			if len(menus) > 0 {
+				if menus[0].MenuItems == nil {
+					t.Error("MenuItems should not be nil")
+				}
+				if len(menus[0].MenuItems) == 0 {
+					t.Error("MenuItems should not be empty")
+				}
+			}
+		})
+	}
 }

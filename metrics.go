@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,32 +19,71 @@ type Metrics struct {
 	apiRequests       atomic.Int64
 	healthRequests    atomic.Int64
 	uniqueIPs         map[string]time.Time
-	last24Hours       []RequestLog
+	groupedRequests   map[string]*RequestGroup
 	scheduleSuccess   atomic.Int64
 	scheduleFailed    atomic.Int64
 	lastScheduleFetch time.Time
 }
 
-// RequestLog stores information about a single request
-type RequestLog struct {
-	Timestamp time.Time `json:"timestamp"`
+// RequestGroup stores aggregated information about requests
+type RequestGroup struct {
 	Path      string    `json:"path"`
 	IP        string    `json:"ip"`
 	UserAgent string    `json:"user_agent"`
+	Count     int       `json:"count"`
+	FirstSeen time.Time `json:"first_seen"`
+	LastSeen  time.Time `json:"last_seen"`
+	groupKey  string    // internal key for grouping
 }
 
 // NewMetrics creates a new metrics tracker
 func NewMetrics() *Metrics {
 	return &Metrics{
-		startTime:   time.Now(),
-		uniqueIPs:   make(map[string]time.Time),
-		last24Hours: make([]RequestLog, 0),
+		startTime:       time.Now(),
+		uniqueIPs:       make(map[string]time.Time),
+		groupedRequests: make(map[string]*RequestGroup),
 	}
+}
+
+// stripPort removes the port from an IP address
+func stripPort(addr string) string {
+	if idx := strings.LastIndex(addr, ":"); idx != -1 {
+		colonCount := strings.Count(addr, ":")
+		if colonCount == 1 {
+			return addr[:idx]
+		} else if colonCount > 1 {
+			// Likely IPv6 - check if it's wrapped in brackets [::1]:port
+			if strings.HasPrefix(addr, "[") {
+				if endBracket := strings.Index(addr, "]"); endBracket != -1 {
+					return addr[1:endBracket]
+				}
+			}
+			return addr
+		}
+	}
+	return addr
+}
+
+// excludedPaths lists paths that should not appear in detailed metrics
+// These are typically automated requests that don't represent actual user activity
+var excludedPaths = map[string]bool{
+	"/favicon.ico":                      true, // Browser
+	"/robots.txt":                       true, // Crawler
+	"/apple-touch-icon.png":             true, // iOS Safari
+	"/apple-touch-icon-precomposed.png": true, // iOS Safari
+	"/.well-known/appspecific/com.chrome.devtools.json": true, // Chrome DevTools noise
+}
+
+// shouldExcludeFromGrouping returns true if the path should be excluded from detailed metrics
+func shouldExcludeFromGrouping(path string) bool {
+	return excludedPaths[path]
 }
 
 // RecordRequest logs a request and updates metrics
 func (m *Metrics) RecordRequest(path, ip, userAgent string) {
 	m.totalRequests.Add(1)
+
+	ip = stripPort(ip)
 
 	// Track endpoint-specific counts
 	switch path {
@@ -54,6 +95,11 @@ func (m *Metrics) RecordRequest(path, ip, userAgent string) {
 		m.healthRequests.Add(1)
 	}
 
+	// Skip grouping for automated browser/crawler requests
+	if shouldExcludeFromGrouping(path) {
+		return
+	}
+
 	// Track unique IPs
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -61,16 +107,24 @@ func (m *Metrics) RecordRequest(path, ip, userAgent string) {
 	now := time.Now()
 	m.uniqueIPs[ip] = now
 
-	// Add to recent requests log
-	req := RequestLog{
-		Timestamp: now,
-		Path:      path,
-		IP:        ip,
-		UserAgent: userAgent,
-	}
-	m.last24Hours = append(m.last24Hours, req)
+	// Group requests by path + IP + user agent
+	groupKey := path + "|" + ip + "|" + userAgent
 
-	// Clean up old data (keep only last 24 hours)
+	if group, exists := m.groupedRequests[groupKey]; exists {
+		group.Count++
+		group.LastSeen = now
+	} else {
+		m.groupedRequests[groupKey] = &RequestGroup{
+			Path:      path,
+			IP:        ip,
+			UserAgent: userAgent,
+			Count:     1,
+			FirstSeen: now,
+			LastSeen:  now,
+			groupKey:  groupKey,
+		}
+	}
+
 	cutoff := now.Add(-24 * time.Hour)
 
 	// Clean old unique IPs
@@ -80,18 +134,29 @@ func (m *Metrics) RecordRequest(path, ip, userAgent string) {
 		}
 	}
 
-	// Clean old request logs (keep last 1000 or 24 hours)
-	if len(m.last24Hours) > 1000 {
-		m.last24Hours = m.last24Hours[len(m.last24Hours)-1000:]
-	}
-	i := 0
-	for _, req := range m.last24Hours {
-		if req.Timestamp.After(cutoff) {
-			m.last24Hours[i] = req
-			i++
+	// Clean old requests (keep last 24 hours)
+	for key, group := range m.groupedRequests {
+		if group.LastSeen.Before(cutoff) {
+			delete(m.groupedRequests, key)
 		}
 	}
-	m.last24Hours = m.last24Hours[:i]
+
+	// Clean old requests (keep 1000 most recent groups)
+	if len(m.groupedRequests) > 1000 {
+		groups := make([]*RequestGroup, 0, len(m.groupedRequests))
+		for _, group := range m.groupedRequests {
+			groups = append(groups, group)
+		}
+
+		sort.Slice(groups, func(i, j int) bool {
+			return groups[i].LastSeen.Before(groups[j].LastSeen)
+		})
+
+		toRemove := len(groups) - 1000
+		for i := 0; i < toRemove; i++ {
+			delete(m.groupedRequests, groups[i].groupKey)
+		}
+	}
 }
 
 // RecordScheduleFetch records a schedule fetch attempt
@@ -115,15 +180,6 @@ func (m *Metrics) GetStats() map[string]interface{} {
 	uptime := time.Since(m.startTime)
 	uniqueIPCount := len(m.uniqueIPs)
 
-	// Calculate requests per hour
-	var requestsLastHour int64
-	hourAgo := time.Now().Add(-1 * time.Hour)
-	for _, req := range m.last24Hours {
-		if req.Timestamp.After(hourAgo) {
-			requestsLastHour++
-		}
-	}
-
 	return map[string]interface{}{
 		"uptime_seconds":         int64(uptime.Seconds()),
 		"uptime_human":           uptime.Round(time.Second).String(),
@@ -132,7 +188,7 @@ func (m *Metrics) GetStats() map[string]interface{} {
 		"api_requests":           m.apiRequests.Load(),
 		"health_requests":        m.healthRequests.Load(),
 		"unique_ips_24h":         uniqueIPCount,
-		"requests_last_hour":     requestsLastHour,
+		"unique_patterns_24h":    len(m.groupedRequests),
 		"schedule_fetch_success": m.scheduleSuccess.Load(),
 		"schedule_fetch_failed":  m.scheduleFailed.Load(),
 		"last_schedule_fetch":    m.lastScheduleFetch.Format(time.RFC3339),
@@ -140,24 +196,26 @@ func (m *Metrics) GetStats() map[string]interface{} {
 	}
 }
 
-// GetRecentRequests returns recent request logs
-func (m *Metrics) GetRecentRequests(limit int) []RequestLog {
+// GetRecentRequests returns grouped request logs sorted by most recent activity
+func (m *Metrics) GetRecentRequests(limit int) []*RequestGroup {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	if limit <= 0 || limit > len(m.last24Hours) {
-		limit = len(m.last24Hours)
+	// Convert map to slice for sorting
+	groups := make([]*RequestGroup, 0, len(m.groupedRequests))
+	for _, group := range m.groupedRequests {
+		groups = append(groups, group)
 	}
 
-	// Return last N requests
-	start := len(m.last24Hours) - limit
-	if start < 0 {
-		start = 0
+	sort.Slice(groups, func(i, j int) bool {
+		return groups[i].LastSeen.After(groups[j].LastSeen)
+	})
+
+	if limit > 0 && limit < len(groups) {
+		groups = groups[:limit]
 	}
 
-	result := make([]RequestLog, limit)
-	copy(result, m.last24Hours[start:])
-	return result
+	return groups
 }
 
 // LoggingMiddleware wraps HTTP handlers to log requests
